@@ -1,0 +1,9 @@
+# Sensor readings and the server's generated API key
+data/
+
+# Firmware credentials; secrets.example.h is the template
+secrets.h
+
+venv/
+__pycache__/
+*.log

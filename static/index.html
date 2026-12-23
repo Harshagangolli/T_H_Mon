@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark light">
+  <title>Environment Monitor</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230b1220'/><polyline points='4,22 11,13 16,18 21,8 28,14' fill='none' stroke='%23ffad66' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/><circle cx='21' cy='8' r='3.4' fill='%2365a9ff'/></svg>">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/luxon@3.5.0/build/global/luxon.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-luxon@1.3.1/dist/chartjs-adapter-luxon.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #121d30;
+      --panel2: #17243a;
+      --text: #edf3ff;
+      --muted: #94a6c0;
+      --border: #263750;
+      --grid: #26375066;
+      --blue: #65a9ff;
+      --orange: #ffad66;
+      --green: #55d6a1;
+      --red: #ff7777;
+      --pulse: 85, 214, 161;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+    }
+    [data-theme="light"] {
+      --bg: #f3f6fb;
+      --panel: #ffffff;
+      --panel2: #eef2f9;
+      --text: #10192a;
+      --muted: #5b6b85;
+      --border: #d9e1ee;
+      --grid: #d9e1eeaa;
+      --blue: #2563eb;
+      --orange: #d97706;
+      --green: #059669;
+      --red: #dc2626;
+      --pulse: 5, 150, 105;
+      --shadow: 0 1px 3px rgba(16, 25, 42, .08);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 1280px; margin: auto; padding: 26px 18px 48px; }
+
+    header {
+      display: flex; justify-content: space-between; align-items: flex-start;
+      gap: 16px; flex-wrap: wrap; margin-bottom: 20px;
+    }
+    h1 { margin: 0 0 6px; font-size: clamp(22px, 4vw, 30px); letter-spacing: -.02em; }
+    .sub { color: var(--muted); font-size: 14px; }
+    .status {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 13px; color: var(--muted); margin-top: 10px;
+    }
+    .dot {
+      width: 9px; height: 9px; border-radius: 50%; background: var(--muted);
+      box-shadow: 0 0 0 0 currentColor; flex: none;
+    }
+    .dot.online { background: var(--green); animation: pulse 2.4s infinite; }
+    .dot.offline { background: var(--red); }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(var(--pulse), .55); }
+      70% { box-shadow: 0 0 0 8px rgba(var(--pulse), 0); }
+      100% { box-shadow: 0 0 0 0 rgba(var(--pulse), 0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .dot.online { animation: none; }
+    }
+
+    .toolbar { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+    .ranges { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .chip, .btn {
+      color: var(--text); background: var(--panel2); border: 1px solid var(--border);
+      padding: 8px 12px; border-radius: 9px; font: inherit; font-size: 13px;
+      cursor: pointer; transition: border-color .15s, background .15s, color .15s;
+    }
+    .chip:hover, .btn:hover { border-color: var(--blue); }
+    .chip[aria-pressed="true"] {
+      background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600;
+    }
+    .actions { display: flex; gap: 6px; }
+
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 13px; }
+    .card, .panel {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 15px; padding: 17px; min-width: 0; box-shadow: var(--shadow);
+    }
+    .label { color: var(--muted); font-size: 12.5px; text-transform: uppercase; letter-spacing: .05em; }
+    .value { font-size: clamp(24px, 4.4vw, 31px); font-weight: 700; margin: 9px 0 4px; line-height: 1.1; }
+    .foot { color: var(--muted); font-size: 12px; }
+    .trend { font-size: 13px; font-weight: 600; margin-left: 7px; vertical-align: 3px; }
+    .up { color: var(--red); }
+    .down { color: var(--blue); }
+    .flat { color: var(--muted); }
+
+    .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; margin-top: 14px; }
+    .panel-head {
+      display: flex; justify-content: space-between; align-items: baseline;
+      gap: 10px; margin-bottom: 12px;
+    }
+    .panel-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+    .panel-head .range-stat { color: var(--muted); font-size: 12.5px; }
+    .chart-wrap { position: relative; height: 320px; }
+
+    .history { margin-top: 14px; }
+    details > summary {
+      cursor: pointer; font-size: 16px; font-weight: 600; list-style: none;
+      display: flex; align-items: center; gap: 8px;
+    }
+    details > summary::-webkit-details-marker { display: none; }
+    details > summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
+    details[open] > summary::before { transform: rotate(90deg); }
+    .table-scroll { overflow-x: auto; margin-top: 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { padding: 9px 10px; text-align: right; white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    thead th {
+      color: var(--muted); font-weight: 600; font-size: 12px;
+      text-transform: uppercase; letter-spacing: .04em;
+      border-bottom: 1px solid var(--border);
+    }
+    tbody tr { border-bottom: 1px solid var(--border); }
+    tbody tr:hover { background: var(--panel2); }
+    .table-more { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+
+    .footer {
+      display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      color: var(--muted); font-size: 12px; margin-top: 16px;
+    }
+    .error { color: var(--red); }
+    .skeleton { opacity: .45; }
+
+    @media (max-width: 900px) {
+      .grid { grid-template-columns: repeat(2, 1fr); }
+      .charts { grid-template-columns: 1fr; }
+      .toolbar { align-items: stretch; width: 100%; }
+      .ranges, .actions { justify-content: flex-start; }
+    }
+    @media (max-width: 440px) {
+      .wrap { padding: 18px 12px 36px; }
+      .grid { gap: 9px; }
+      .card { padding: 13px; }
+      .chart-wrap { height: 250px; }
+    }
+  </style>
+</head>
+<body>
+  <noscript>
+    <div class="wrap"><div class="panel">This dashboard needs JavaScript. The raw readings are still available at <code>/api/export?range=24h</code>.</div></div>
+  </noscript>
+  <main class="wrap">
+    <header>
+      <div>
+        <h1>Environment Monitor</h1>
+        <div class="sub">Live temperature and humidity from the ESP32 · DHT11 sensor</div>
+        <div class="status" id="deviceStatus"><span class="dot" id="statusDot"></span><span id="statusText" aria-live="polite">Connecting…</span></div>
+      </div>
+
+      <div class="toolbar">
+        <div class="ranges" id="ranges" role="group" aria-label="Time range"></div>
+        <div class="actions">
+          <button class="btn" id="refreshBtn" type="button" title="Refresh now">Refresh</button>
+          <button class="btn" id="exportBtn" type="button" title="Download the selected range as CSV">Export CSV</button>
+          <button class="btn" id="themeBtn" type="button" title="Toggle light / dark theme">Light</button>
+        </div>
+      </div>
+    </header>
+
+    <section class="grid">
+      <article class="card">
+        <div class="label">Temperature</div>
+        <div class="value"><span id="curTemp">--</span><span class="trend" id="tempTrend"></span></div>
+        <div class="foot" id="tempFoot">Waiting for device</div>
+      </article>
+      <article class="card">
+        <div class="label">Humidity</div>
+        <div class="value"><span id="curHum">--</span><span class="trend" id="humTrend"></span></div>
+        <div class="foot" id="humFoot">Relative humidity</div>
+      </article>
+      <article class="card">
+        <div class="label">Dew point</div>
+        <div class="value" id="curDew">--</div>
+        <div class="foot" id="comfortFoot">Condensation threshold</div>
+      </article>
+      <article class="card">
+        <div class="label">Feels like</div>
+        <div class="value" id="curFeels">--</div>
+        <div class="foot" id="signalFoot">Heat index</div>
+      </article>
+    </section>
+
+    <section class="charts">
+      <article class="panel">
+        <div class="panel-head">
+          <h2>Temperature</h2>
+          <span class="range-stat" id="tempStats">—</span>
+        </div>
+        <div class="chart-wrap"><canvas id="temperatureChart"></canvas></div>
+      </article>
+      <article class="panel">
+        <div class="panel-head">
+          <h2>Humidity</h2>
+          <span class="range-stat" id="humStats">—</span>
+        </div>
+        <div class="chart-wrap"><canvas id="humidityChart"></canvas></div>
+      </article>
+    </section>
+
+    <section class="panel history">
+      <details id="dailyDetails">
+        <summary>Daily history</summary>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Day</th>
+                <th>Temp min</th><th>Temp avg</th><th>Temp max</th>
+                <th>Hum min</th><th>Hum avg</th><th>Hum max</th>
+                <th>Readings</th><th>CSV</th>
+              </tr>
+            </thead>
+            <tbody id="dailyBody">
+              <tr><td colspan="9" class="foot">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-more">
+          <button class="btn" id="dailyMore" type="button" hidden>Load older (30 days)</button>
+          <span class="foot" id="dailyNote" aria-live="polite"></span>
+        </div>
+      </details>
+    </section>
+
+    <div class="footer">
+      <span id="recordCount">—</span>
+      <span id="coverage">—</span>
+      <span id="lastRefresh">Not refreshed yet</span>
+    </div>
+  </main>
+
+<script>
+(() => {
+  "use strict";
+
+  const RANGES = [
+    { key: "1h",   label: "1h",  unit: "minute", refresh: 30000 },
+    { key: "6h",   label: "6h",  unit: "hour",   refresh: 60000 },
+    { key: "12h",  label: "12h", unit: "hour",   refresh: 60000 },
+    { key: "24h",  label: "24h", unit: "hour",   refresh: 60000 },
+    { key: "7d",   label: "7d",  unit: "day",    refresh: 300000 },
+    { key: "30d",  label: "30d", unit: "day",    refresh: 300000 },
+    { key: "90d",  label: "90d", unit: "week",   refresh: 600000 },
+    { key: "180d", label: "6mo", unit: "month",  refresh: 600000 },
+    { key: "365d", label: "1y",  unit: "month",  refresh: 900000 }
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  const store = {
+    get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+    set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } }
+  };
+
+  let activeRange = RANGES.some(r => r.key === store.get("range", "")) ? store.get("range") : "24h";
+  let historyTimer = null;
+  let latestTimer = null;
+  // Bumped whenever the poll chain restarts, so a stale chain cannot keep
+  // rescheduling itself alongside the new one.
+  let pollGeneration = 0;
+  let historyGeneration = 0;
+
+  // ---------------------------------------------------------------- theming
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="color-scheme"]').content = theme === "light" ? "light dark" : "dark light";
+    $("themeBtn").textContent = theme === "light" ? "Dark" : "Light";
+    store.set("theme", theme);
+
+    Chart.defaults.color = cssVar("--muted");
+    Chart.defaults.borderColor = cssVar("--grid");
+    for (const chart of [temperatureChart, humidityChart]) {
+      if (!chart) continue;
+      paintChart(chart);
+      chart.update("none");
+    }
+  }
+
+  // Series and tooltip colours are baked in at creation, so they have to be
+  // re-read from the stylesheet whenever the theme changes.
+  function paintChart(chart) {
+    const accent = cssVar(chart.$accent);
+    const [max, min, avg] = chart.data.datasets;
+
+    max.borderColor = withAlpha(accent, .25);
+    max.backgroundColor = withAlpha(accent, .13);
+    min.borderColor = withAlpha(accent, .25);
+    avg.borderColor = accent;
+    avg.backgroundColor = accent;
+
+    Object.assign(chart.options.plugins.tooltip, {
+      backgroundColor: cssVar("--panel2"),
+      titleColor: cssVar("--text"),
+      bodyColor: cssVar("--text"),
+      borderColor: cssVar("--border")
+    });
+
+    chart.options.scales.x.grid.color = cssVar("--grid");
+    chart.options.scales.y.grid.color = cssVar("--grid");
+  }
+
+  // ----------------------------------------------------------------- charts
+  Chart.defaults.font.family = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
+  // Mutate rather than replace: Chart.js keeps easing defaults on this object.
+  Chart.defaults.animation.duration = 260;
+
+  function withAlpha(hex, alpha) {
+    const value = hex.replace("#", "");
+    const full = value.length === 3 ? value.split("").map(c => c + c).join("") : value;
+    const num = parseInt(full, 16);
+    return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${alpha})`;
+  }
+
+  function makeChart(canvasId, name, color, unit, decimals) {
+    const accent = cssVar(color) || color;
+
+    const chart = new Chart($(canvasId), {
+      type: "line",
+      data: {
+        datasets: [
+          // Order matters: the max series fills down to the min series to draw
+          // the shaded min/max band behind the average line.
+          { label: "Max", data: [], borderColor: withAlpha(accent, .25), backgroundColor: withAlpha(accent, .13),
+            borderWidth: 1, pointRadius: 0, fill: "+1", tension: .25, spanGaps: false },
+          { label: "Min", data: [], borderColor: withAlpha(accent, .25), backgroundColor: "transparent",
+            borderWidth: 1, pointRadius: 0, fill: false, tension: .25, spanGaps: false },
+          { label: name, data: [], borderColor: accent, backgroundColor: accent,
+            borderWidth: 2.2, pointRadius: 0, pointHoverRadius: 4, fill: false, tension: .25, spanGaps: false }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        parsing: false,
+        normalized: true,
+        interaction: { intersect: false, mode: "index", axis: "x" },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            displayColors: false,
+            backgroundColor: cssVar("--panel2"),
+            titleColor: cssVar("--text"),
+            bodyColor: cssVar("--text"),
+            borderColor: cssVar("--border"),
+            borderWidth: 1,
+            padding: 10,
+            callbacks: {
+              title: (items) => luxon.DateTime.fromMillis(items[0].parsed.x).toFormat("dd LLL yyyy, HH:mm"),
+              label: (item) => {
+                if (item.datasetIndex !== 2) return null;
+                const point = item.raw;
+                const main = `${name}: ${point.y.toFixed(decimals)} ${unit}`;
+                if (!point.band) return main;
+                return [main, `Range: ${point.band[0].toFixed(decimals)} – ${point.band[1].toFixed(decimals)} ${unit}`,
+                        `${point.n} reading${point.n === 1 ? "" : "s"}`];
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            type: "time",
+            time: {
+              tooltipFormat: "dd LLL HH:mm",
+              displayFormats: {
+                minute: "HH:mm", hour: "HH:mm", day: "dd LLL",
+                week: "dd LLL", month: "LLL yy"
+              }
+            },
+            grid: { color: cssVar("--grid"), drawTicks: false },
+            border: { display: false },
+            ticks: { maxRotation: 0, autoSkipPadding: 18, major: { enabled: true } }
+          },
+          y: {
+            grid: { color: cssVar("--grid"), drawTicks: false },
+            border: { display: false },
+            // Chart.js derives tick values by repeated addition, so round to
+            // the step's own precision to drop artefacts (27.400000000000006).
+            ticks: {
+              callback: (value, _index, all) => {
+                const step = all.length > 1 ? Math.abs(all[1].value - all[0].value) : 1;
+                const places = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
+                return `${value.toFixed(places)}${unit === "%" ? "%" : "°"}`;
+              }
+            },
+            grace: "8%"
+          }
+        }
+      }
+    });
+
+    chart.$accent = color;
+    return chart;
+  }
+
+  const temperatureChart = makeChart("temperatureChart", "Temperature", "--orange", "°C", 1);
+  const humidityChart = makeChart("humidityChart", "Humidity", "--blue", "%", 1);
+
+  function applyPoints(chart, points, key) {
+    const toMillis = (iso) => luxon.DateTime.fromISO(iso).toMillis();
+
+    const avg = [], min = [], max = [];
+    for (const point of points) {
+      const x = toMillis(point.t);
+      const value = point[key];
+      avg.push({ x, y: value, n: point.n, band: value === null ? null : [point[key + "_min"], point[key + "_max"]] });
+      min.push({ x, y: point[key + "_min"] });
+      max.push({ x, y: point[key + "_max"] });
+    }
+
+    // Hide the band when every bucket holds a single reading (raw data).
+    const banded = points.some(p => p.n > 1);
+    chart.data.datasets[0].data = banded ? max : [];
+    chart.data.datasets[1].data = banded ? min : [];
+    chart.data.datasets[2].data = avg;
+    chart.options.scales.x.time.unit = RANGES.find(r => r.key === activeRange).unit;
+    chart.update();
+  }
+
+  // ------------------------------------------------------------- formatting
+  function fmtStats(stats, unit, decimals = 1) {
+    if (stats.min === null) return "No data in range";
+    return `min ${stats.min.toFixed(decimals)}${unit} · avg ${stats.avg.toFixed(decimals)}${unit} · max ${stats.max.toFixed(decimals)}${unit}`;
+  }
+
+  function fmtTrend(element, delta, unit) {
+    if (delta === null || delta === undefined) { element.textContent = ""; return; }
+    const rounded = Number(delta);
+    const symbol = rounded > 0.05 ? "▲" : rounded < -0.05 ? "▼" : "▬";
+    element.className = "trend " + (rounded > 0.05 ? "up" : rounded < -0.05 ? "down" : "flat");
+    element.textContent = `${symbol} ${Math.abs(rounded).toFixed(1)}${unit}`;
+    element.title = "Change over the last 30 minutes";
+  }
+
+  function fmtAge(seconds) {
+    const total = Math.max(0, Math.floor(seconds));
+    if (total < 5) return "just now";
+    if (total < 60) return `${total} sec ago`;
+
+    const minutes = Math.floor(total / 60);
+    if (minutes < 60) return `${minutes} min ago`;
+
+    const hours = Math.floor(minutes / 60);
+    if (hours < 48) return `${hours} hr ago`;
+
+    return `${Math.floor(hours / 24)} days ago`;
+  }
+
+  async function getJSON(url) {
+    // Without a timeout a stalled request would wedge the poll chain forever.
+    const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(20000) });
+    if (!response.ok) throw new Error(`${url.split("?")[0]} → HTTP ${response.status}`);
+    return response.json();
+  }
+
+  function setStatus(state, text) {
+    $("statusDot").className = "dot " + state;
+    $("statusText").textContent = text;
+    $("statusText").classList.toggle("error", state === "offline");
+  }
+
+  // ------------------------------------------------------------- data loads
+  let reading = null;
+  let fetchError = null;
+
+  function renderStatus() {
+    // Single owner of the status line, so error and reading states cannot
+    // overwrite each other depending on which request finished last.
+    if (fetchError !== null) {
+      setStatus("offline", `Cannot reach the server: ${fetchError}`);
+      return;
+    }
+    if (reading === null) {
+      setStatus("offline", "No readings yet — waiting for the ESP32");
+      return;
+    }
+
+    const age = reading.ageAtFetch + (performance.now() - reading.fetchedAt) / 1000;
+
+    if (age <= reading.offlineAfter) {
+      setStatus("online", `Live · updated ${fmtAge(age)}`);
+    } else {
+      setStatus("offline", `Device offline · last reading ${fmtAge(age)}`);
+    }
+  }
+
+  function clearReadings() {
+    $("curTemp").textContent = "--";
+    $("curHum").textContent = "--";
+    $("curDew").textContent = "--";
+    $("curFeels").textContent = "--";
+    $("tempTrend").textContent = "";
+    $("humTrend").textContent = "";
+    $("tempFoot").textContent = "Waiting for device";
+    $("humFoot").textContent = "Relative humidity";
+    $("comfortFoot").textContent = "Condensation threshold";
+    $("signalFoot").textContent = "Heat index";
+  }
+
+  async function loadLatest() {
+    try {
+      const latest = await getJSON("/api/data");
+      fetchError = null;
+
+      if (!latest.ok) {
+        reading = null;
+        clearReadings();
+        renderStatus();
+        return;
+      }
+
+      reading = {
+        ageAtFetch: latest.age_seconds,
+        fetchedAt: performance.now(),
+        offlineAfter: latest.offline_after_seconds,
+        interval: latest.report_interval_seconds
+      };
+
+      $("curTemp").textContent = `${latest.temperature.toFixed(1)} °C`;
+      $("curHum").textContent = `${latest.humidity.toFixed(1)} %`;
+      $("curDew").textContent = latest.dew_point === null ? "--" : `${latest.dew_point.toFixed(1)} °C`;
+      $("curFeels").textContent = `${latest.feels_like.toFixed(1)} °C`;
+
+      fmtTrend($("tempTrend"), latest.trend.temperature, "°");
+      fmtTrend($("humTrend"), latest.trend.humidity, "%");
+
+      const measured = new Date(latest.timestamp);
+      $("tempFoot").textContent = `Measured ${measured.toLocaleString()}`;
+      $("humFoot").textContent = latest.comfort;
+      $("comfortFoot").textContent = latest.dew_point !== null && latest.temperature - latest.dew_point < 2.5
+        ? "Condensation risk" : "Condensation threshold";
+      $("signalFoot").textContent = latest.rssi === null || latest.rssi === undefined
+        ? "Heat index" : `Wi-Fi ${latest.rssi} dBm`;
+
+      renderStatus();
+
+    } catch (error) {
+      fetchError = error.message;
+      renderStatus();
+    }
+  }
+
+  async function loadHistory() {
+    const generation = ++historyGeneration;
+    const requested = activeRange;
+
+    try {
+      const payload = await getJSON(`/api/history?range=${encodeURIComponent(requested)}`);
+
+      // Switching ranges quickly can land responses out of order; only the
+      // newest request is allowed to touch the charts.
+      if (generation !== historyGeneration) return;
+
+      applyPoints(temperatureChart, payload.points || [], "temperature");
+      applyPoints(humidityChart, payload.points || [], "humidity");
+
+      $("tempStats").textContent = fmtStats(payload.stats.temperature, " °C");
+      $("humStats").textContent = fmtStats(payload.stats.humidity, " %");
+      $("recordCount").textContent = `${payload.count.toLocaleString()} readings in range`;
+
+      const bucket = payload.interval_seconds;
+      const bucketLabel = bucket < 3600 ? `${bucket / 60} min` : bucket < 86400 ? `${bucket / 3600} h` : "1 day";
+      $("coverage").textContent = `Averaged into ${bucketLabel} buckets`;
+      $("coverage").classList.remove("error");
+      $("lastRefresh").textContent = `Last refreshed ${new Date().toLocaleTimeString()}`;
+    } catch (error) {
+      if (generation !== historyGeneration) return;
+      $("coverage").textContent = `Chart update failed: ${error.message}`;
+      $("coverage").classList.add("error");
+    }
+  }
+
+  function dailyMessage(body, text, className) {
+    body.replaceChildren();
+    const row = body.insertRow();
+    const cell = row.insertCell();
+    cell.colSpan = 9;
+    cell.className = className;
+    cell.textContent = text;
+  }
+
+  const DAILY_PAGE_DAYS = 30;
+  let dailyBefore = null;
+  let dailyShown = 0;
+  let dailyGeneration = 0;
+
+  // Without `older` this reloads the latest page; with it, appends the page before.
+  async function loadDaily(older = false) {
+    const body = $("dailyBody");
+    const more = $("dailyMore");
+    const note = $("dailyNote");
+    const generation = older ? dailyGeneration : ++dailyGeneration;
+
+    let url = `/api/daily?days=${DAILY_PAGE_DAYS}`;
+    if (older) url += `&before=${encodeURIComponent(dailyBefore)}`;
+
+    more.disabled = true;
+    if (older) more.textContent = "Loading…";
+
+    try {
+      const { days, next_before: nextBefore } = await getJSON(url);
+      // A reload started while this page was in flight; its result wins.
+      if (generation !== dailyGeneration) return;
+
+      if (!older) dailyShown = 0;
+      if (dailyShown === 0) body.replaceChildren();
+
+      // Built through the DOM rather than innerHTML so no server value is
+      // ever parsed as markup.
+      for (const day of days) {
+        const row = body.insertRow();
+        const values = [
+          day.day,
+          day.temperature.min.toFixed(1), day.temperature.avg.toFixed(1), day.temperature.max.toFixed(1),
+          day.humidity.min.toFixed(1), day.humidity.avg.toFixed(1), day.humidity.max.toFixed(1),
+          day.count.toLocaleString()
+        ];
+        for (const value of values) {
+          row.insertCell().textContent = value;
+        }
+
+        const link = document.createElement("a");
+        link.href = `/api/export?day=${encodeURIComponent(day.day)}`;
+        link.textContent = "download";
+        row.insertCell().append(link);
+      }
+
+      dailyShown += days.length;
+      dailyBefore = nextBefore ?? null;
+
+      if (dailyShown === 0) {
+        dailyMessage(body, dailyBefore ? `No readings in the last ${DAILY_PAGE_DAYS} days.`
+          : "No daily history recorded yet.", "foot");
+      }
+      more.hidden = !dailyBefore;
+      note.classList.remove("error");
+      note.textContent = dailyShown === 0 ? ""
+        : `${dailyShown} day${dailyShown === 1 ? "" : "s"} shown${dailyBefore ? "" : " · no older readings"}`;
+    } catch (error) {
+      if (generation !== dailyGeneration) return;
+      if (older) {
+        note.textContent = `Could not load older days: ${error.message}`;
+        note.classList.add("error");
+      } else {
+        dailyMessage(body, error.message, "error");
+        more.hidden = true;
+        note.textContent = "";
+      }
+    } finally {
+      if (generation === dailyGeneration) {
+        more.disabled = false;
+        more.textContent = `Load older (${DAILY_PAGE_DAYS} days)`;
+      }
+    }
+  }
+
+  // --------------------------------------------------------------- schedule
+  // Poll just after the device's next report is due rather than on a fixed
+  // interval, so a new reading shows up promptly instead of up to a poll late.
+  async function pollLatest() {
+    const generation = ++pollGeneration;
+
+    await loadLatest();
+
+    // A newer chain started while this fetch was in flight; let it take over.
+    if (generation !== pollGeneration) return;
+
+    clearTimeout(latestTimer);
+    if (document.hidden) return;
+
+    let delay = 15000;
+    if (reading) {
+      const remaining = reading.interval - reading.ageAtFetch;
+      delay = remaining > 0 ? Math.min(20000, remaining * 1000 + 1500) : 10000;
+    }
+    latestTimer = setTimeout(pollLatest, delay);
+  }
+
+  function scheduleHistory() {
+    clearInterval(historyTimer);
+    if (document.hidden) return;
+    historyTimer = setInterval(loadHistory, RANGES.find(r => r.key === activeRange).refresh);
+  }
+
+  function selectRange(key) {
+    activeRange = key;
+    store.set("range", key);
+    for (const chip of $("ranges").children) {
+      chip.setAttribute("aria-pressed", String(chip.dataset.range === key));
+    }
+    loadHistory();
+    scheduleHistory();
+  }
+
+  // ------------------------------------------------------------------- init
+  $("ranges").innerHTML = RANGES.map(range =>
+    `<button class="chip" type="button" data-range="${range.key}" aria-pressed="${range.key === activeRange}">${range.label}</button>`
+  ).join("");
+
+  $("ranges").addEventListener("click", (event) => {
+    const chip = event.target.closest(".chip");
+    if (chip) selectRange(chip.dataset.range);
+  });
+
+  $("refreshBtn").addEventListener("click", () => {
+    clearTimeout(latestTimer);
+    pollLatest();
+    loadHistory();
+    if ($("dailyDetails").open) loadDaily();
+  });
+  $("exportBtn").addEventListener("click", () => {
+    window.location.href = `/api/export?range=${activeRange}`;
+  });
+  $("themeBtn").addEventListener("click", () => {
+    applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+  });
+  $("dailyDetails").addEventListener("toggle", (event) => {
+    if (event.target.open) loadDaily();
+  });
+  $("dailyMore").addEventListener("click", () => loadDaily(true));
+
+  document.addEventListener("visibilitychange", () => {
+    clearTimeout(latestTimer);
+    clearInterval(historyTimer);
+    if (document.hidden) return;
+
+    pollLatest();
+    loadHistory();
+    scheduleHistory();
+  });
+
+  applyTheme(store.get("theme", "dark"));
+  pollLatest();
+  loadHistory();
+  scheduleHistory();
+})();
+</script>
+</body>
+</html>
